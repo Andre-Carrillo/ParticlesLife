@@ -7,17 +7,28 @@
 #include <cmath>
 #include <string>
 
-double half_t = 0.05; // half-life for velocity decay
+double half_t = 0.04; // half-life for velocity decay
 float circlesRadius = 0.005f;
 float force_factor = 10.00f; // force factor
 int n_circles = 1000;
-int seed = 57;
+int seed = 49;
 //51 for oscilator
+//50 for snakes
 float matrix_inverse_amplification = 1.0f; // higher means weaker interactions
 // float cri_distance = 0.035f; // critical distance for strong repulsion
-float max_distance_interaction = 0.15f; // beyond this distance, no interaction
+const float max_distance_interaction = 0.13f; // beyond this distance, no interaction
 const int n_classes = 6;
 float delta_t=0.02f;
+const int width = 800;
+const int height = width;
+
+
+
+
+float cellSize = (2.0f * max_distance_interaction);
+int nCells;
+// std::vector<std::vector<std::vector<int>>> grid;
+
 
 
 // Simple struct to hold instance data for GPU
@@ -51,7 +62,9 @@ std::vector<float> createCircleVertices(int numSegments) {
 
 
 
-unsigned int getShaderProgramID(); // forward declaration
+
+
+unsigned int getShaderProgramID(); 
 
 struct Engine {
     GLFWwindow* window;
@@ -68,7 +81,7 @@ struct Engine {
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-        this->window = glfwCreateWindow(800, 800, "GLFW Window", nullptr, nullptr);
+        this->window = glfwCreateWindow(width, height, "GLFW Window", nullptr, nullptr);
         if (!window) {
             std::cerr << "Failed to create GLFW window" << std::endl;
             glfwTerminate();
@@ -105,6 +118,7 @@ unsigned int getShaderProgramID() {
         "out vec4 FragColor;\n"
         "void main()\n"
         "{\n"
+        //in the future make this work with n classes perfectly
     "   if (vClass == 0) {\n"
     "       FragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f); // Orange\n"
     "   } else if (vClass == 1) {\n"
@@ -181,6 +195,13 @@ struct Circle {
         position += velocity * (float)dt;
         //friction
         velocity *= 1.0f;
+
+        //add cyclic boundary conditions
+        if (position.x > 1.0f) position.x -= 2.0f;
+        if (position.x < -1.0f) position.x += 2.0;
+        if (position.y > 1.0f) position.y -= 2.0f;
+        if (position.y < -1.0f) position.y += 2.0f;
+
     }
 };
 
@@ -208,25 +229,69 @@ float getForceMagnitude(float r, float m) {
 //     }
 // }
 
-void circleUpdateForces(std::vector<Circle> &circles, Circle &circle, float interaction_distance, float interaction_matrix[n_classes][n_classes]) {
+glm::vec2 getCyclicDistance(Circle &a, Circle &b) {
+    float diff_x = b.position.x - a.position.x;
+    float diff_y = b.position.y - a.position.y;
+    if (diff_x > 1.0f) diff_x -= 2.0f;
+    if (diff_x < -1.0f) diff_x += 2.0f;
+    if (diff_y > 1.0f) diff_y -= 2.0f;
+    if (diff_y < -1.0f) diff_y += 2.0f;
+    return glm::vec2(diff_x, diff_y);
+}
+
+// function cyclicDiff(a, b) {
+//   let dx = b.x - a.x;
+//   let dy = b.y - a.y;
+//   if (dx > 1.0) dx -= 2.0;
+//   if (dx < -1.0) dx += 2.0;
+//   if (dy > 1.0) dy -= 2.0;
+//   if (dy < -1.0) dy += 2.0;
+//   return createVector(dx, dy);
+// }
+
+void circleUpdateForces(std::vector<Circle> &circles, Circle &circle, std::vector<std::vector<std::vector<int>>> &lgrid, glm::vec2 cellPos, float interaction_distance, float interaction_matrix[n_classes][n_classes]) {
     circle.acceleration = glm::vec2(0.0f);
-    for(auto &other_circle : circles) {
-        if(&circle != &other_circle) {
-            glm::vec2 diff = other_circle.position - circle.position;
-            float distance = glm::length(diff);
-            if (distance < interaction_distance && distance > 0.0f) {
-                glm::vec2 direction = glm::normalize(diff);
-                float normalized_distance = distance / interaction_distance;
-                float force = getForceMagnitude(normalized_distance, 
-                                              interaction_matrix[circle.classification][other_circle.classification]);
-                circle.acceleration += direction * force * interaction_distance/ circle.mass;
+    int cell_x = static_cast<int>(cellPos.x);
+    int cell_y = static_cast<int>(cellPos.y);
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int r = (cell_y + dy + nCells) % nCells;
+            int c = (cell_x + dx + nCells) % nCells;
+            for (int index : lgrid[r][c]){
+                Circle &other_circle = circles[index];
+                if(&circle != &other_circle) {
+                    // glm::vec2 diff = other_circle.position - circle.position;
+                    glm::vec2 diff = getCyclicDistance(circle, other_circle);
+                    float distance = glm::length(diff);
+                    if (distance < interaction_distance && distance > 0.0f) {
+                        glm::vec2 direction = glm::normalize(diff);
+                        float normalized_distance = distance / interaction_distance;
+                        float force = getForceMagnitude(normalized_distance, 
+                                                    interaction_matrix[circle.classification][other_circle.classification]);
+                        circle.acceleration += direction * force * interaction_distance/ circle.mass;
+                    }
+                    }
             }
+
+            // for(auto &other_circle : circles) {
+            //     if(&circle != &other_circle) {
+            //         // glm::vec2 diff = other_circle.position - circle.position;
+            //         glm::vec2 diff = getCyclicDistance(circle, other_circle);
+            //         float distance = glm::length(diff);
+            //         if (distance < interaction_distance && distance > 0.0f) {
+            //             glm::vec2 direction = glm::normalize(diff);
+            //             float normalized_distance = distance / interaction_distance;
+            //             float force = getForceMagnitude(normalized_distance, 
+            //                                         interaction_matrix[circle.classification][other_circle.classification]);
+            //             circle.acceleration += direction * force * interaction_distance/ circle.mass;
+            //         }
+            //     }
+            // }
         }
     }
 }
 
-void setupBuffers(unsigned int &VBO, unsigned int &VAO, unsigned int &instanceVBO, 
-                  std::vector<float> &vertices, std::vector<Circle> &circles) {
+void setupBuffers(unsigned int &VBO, unsigned int &VAO, unsigned int &instanceVBO, std::vector<float> &vertices, std::vector<Circle> &circles) {
     // Create instance data
     std::vector<InstanceData> instanceData;
     for (const auto& circle : circles) {
@@ -281,6 +346,25 @@ void updateInstanceBuffer(unsigned int instanceVBO, const std::vector<Circle> &c
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+
+
+
+
+void assignCell(int index, glm::vec2 position, std::vector<std::vector<std::vector<int>>> &lgrid) {
+    int cell_x = static_cast<int>(std::floor((position.x + 1.0f) / cellSize)) % nCells;
+    int cell_y = static_cast<int>(std::floor((position.y + 1.0f) / cellSize)) % nCells;
+    // int cell_x = static_cast<int>(std::floor((position.x + 1.0f) / cellSize));
+    // int cell_y = static_cast<int>(std::floor((position.y + 1.0f) / cellSize));
+    lgrid[cell_y][cell_x].push_back(index);
+}
+
+
+glm::vec2 getGridPosition(glm::vec2 position){
+    int cell_x = static_cast<int>(std::floor((position.x + 1.0f) / cellSize));
+    int cell_y = static_cast<int>(std::floor((position.y + 1.0f) / cellSize));
+    return glm::vec2(cell_x, cell_y);
+}
+
 int main() {
     Engine engine;
     glfwSwapInterval(0);
@@ -292,6 +376,14 @@ int main() {
     // Create circles
     srand(seed);
     std::vector<Circle> circles;
+
+    
+    nCells = static_cast<int>(ceil(2.0f / cellSize));
+
+    std::vector<std::vector<std::vector<int>>> grid(
+        nCells, 
+        std::vector<std::vector<int>>(nCells)
+    );
 
     for(int i = 0; i < n_circles; i++) {
         float radius = circlesRadius; // Smaller radius
@@ -320,7 +412,7 @@ int main() {
     }
 
     // Create circle geometry (unit circle)
-    std::vector<float> circleVertices = createCircleVertices(5);
+    std::vector<float> circleVertices = createCircleVertices(50);
     std::cout << "Number of vertices: " << circleVertices.size() / 3 << std::endl;
     std::cout << "Number of circles: " << circles.size() << std::endl;
 
@@ -330,39 +422,62 @@ int main() {
     double deltatime = 0.0f;
     double lastFrame = 0.0f;
 
+    
+
     while(!glfwWindowShouldClose(engine.window)) {
         double currentFrame = glfwGetTime();
         deltatime = currentFrame - lastFrame;
         lastFrame = currentFrame;
 
-        glClearColor(0.01f, 0.01f, 0.01f, 1.0f);
+        //glClearColor(0.9f, 0.8f, 0.7f, 0.2f);
+        glClearColor(0.1f, 0.1f, 0.1f, 0.2f);
         glClear(GL_COLOR_BUFFER_BIT);
 
         // Update physics
-        for(auto &circle : circles) {
-            circle.acceleration = glm::vec2(0.0f, 0.0f); // Reset acceleration
+        // for(auto &circle : circles) {
+        //     circle.acceleration = glm::vec2(0.0f, 0.0f); // Reset acceleration
             
-            // Handle collisions with borders
-            if(circle.position.x + circle.radius > 1.0f || circle.position.x - circle.radius < -1.0f) {
-                circle.velocity.x = -circle.velocity.x;
-            }
-            if(circle.position.y + circle.radius > 1.0f || circle.position.y - circle.radius < -1.0f) {
-                circle.velocity.y = -circle.velocity.y;
-            }
+        //     // Handle collisions with borders
+        //     // if(circle.position.x + circle.radius > 1.0f || circle.position.x - circle.radius < -1.0f) {
+        //     //     circle.velocity.x = -circle.velocity.x;
+        //     // }
+        //     // if(circle.position.y + circle.radius > 1.0f || circle.position.y - circle.radius < -1.0f) {
+        //     //     circle.velocity.y = -circle.velocity.y;
+        //     // }
 
-            // Circle interactions
-            // for(auto &other_circle : circles) {
-            //     if(&circle != &other_circle) {
-            //         circleInteraction(circle, other_circle, 
-            //             interaction_matrix[circle.classification][other_circle.classification], 
-            //             interaction_matrix[other_circle.classification][circle.classification],
-            //             0.07f,
-            //             0.2f);
-            //     }
-            // }
-            circleUpdateForces(circles, circle, max_distance_interaction, interaction_matrix);
+        //     // Circle interactions
+        //     // for(auto &other_circle : circles) {
+        //     //     if(&circle != &other_circle) {
+        //     //         circleInteraction(circle, other_circle, 
+        //     //             interaction_matrix[circle.classification][other_circle.classification], 
+        //     //             interaction_matrix[other_circle.classification][circle.classification],
+        //     //             0.07f,
+        //     //             0.2f);
+        //     //     }
+        //     // }
 
-            circle.update(delta_t);
+        //     // glm::vec2 gridPos = getGridPosition(circle.position);
+
+
+        //     circleUpdateForces(circles, circle,grid, getGridPosition(circle.position) , max_distance_interaction, interaction_matrix);
+
+        //     circle.update(delta_t);
+        // }
+        for (int i = 0; i < circles.size(); i++) {
+        assignCell(i, circles[i].position, grid);
+    }
+
+        for(int i=0; i<circles.size(); i++){
+            circles[i].acceleration = glm::vec2(0.0f);
+            circleUpdateForces(circles, circles[i],grid, getGridPosition(circles[i].position) , max_distance_interaction, interaction_matrix);
+            circles[i].update(delta_t);
+            // assignCell(i, circles[i].position, grid);
+        }
+
+        for(int i=0; i<grid.size(); i++){
+            for(int j=0; j<grid[i].size(); j++){
+                grid[i][j].clear();
+            }
         }
 
         // Update instance data on GPU
