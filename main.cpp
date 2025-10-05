@@ -9,9 +9,9 @@
 
 double half_t = 0.04; // half-life for velocity decay
 float circlesRadius = 0.005f;
-float force_factor = 10.00f; // force factor
+float force_factor = 7.00f; // force factor
 int n_circles = 1000;
-int seed = 49;
+int seed = 50;
 //51 for oscilator
 //50 for snakes
 float matrix_inverse_amplification = 1.0f; // higher means weaker interactions
